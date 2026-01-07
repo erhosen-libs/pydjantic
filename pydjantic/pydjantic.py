@@ -1,8 +1,9 @@
 import inspect
+from collections.abc import Mapping
 from typing import Any
 
 import dj_database_url
-from pydantic import SecretBytes, SecretStr, ValidationInfo, field_validator
+from pydantic import SecretBytes, SecretStr, ValidationError, ValidationInfo, field_validator
 from pydantic_core import MultiHostUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -11,12 +12,15 @@ class BaseDBConfig(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore")
 
     @field_validator("*")
-    def format_config_from_dsn(cls, value: Any, info: ValidationInfo):
+    def format_config_from_dsn(cls, value: Any, info: ValidationInfo) -> Any:
         if value is None:
             return {}
 
-        if not isinstance(value, (str, MultiHostUrl)):
-            return value
+        try:
+            value = MultiHostUrl(str(value))
+        except ValidationError:
+            if not isinstance(value, str):
+                return value
 
         kwargs = {}
         # dj_database_url.parse does not accept **kwargs, so we can't blindly feed it with everything
@@ -32,7 +36,7 @@ class BaseDBConfig(BaseSettings):
 
         if info.field_name:
             extra = cls.model_fields[info.field_name].json_schema_extra
-            if isinstance(extra, dict):
+            if isinstance(extra, Mapping):
                 for kwarg in known_dj_database_url_kwargs:
                     field_extra = extra.get(kwarg)
                     if field_extra is not None:
@@ -48,7 +52,7 @@ def to_django(settings: BaseSettings):
         if isinstance(val, BaseSettings):
             # for DATABASES and other complicated objects
             return _get_actual_value(val.model_dump())
-        elif isinstance(val, dict):
+        elif isinstance(val, Mapping):
             return {k: _get_actual_value(v) for k, v in val.items()}
         elif isinstance(val, list):
             return [_get_actual_value(item) for item in val]
